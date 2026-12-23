@@ -90,6 +90,9 @@ object NativeBridge {
     /** Human-readable NNAPI accelerator list for diagnostics and settings copy. */
     external fun getNpuSummary(): String
 
+    /** Standalone Vulkan capability probe formatted as key=value lines for diagnostics. */
+    external fun probeVulkanDiagnostics(): String
+
     /**
      * Attaches the overlay [surface] as the destination for blit of generated frames.
      * Pass null to detach. Safe to call before initContext (it just stashes the window).

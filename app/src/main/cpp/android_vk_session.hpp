@@ -129,6 +129,40 @@ bool waitCommandRing(VulkanSession &vk, VkFence fence);
 // destroy_session() to clean up.
 int create_session(VulkanSession &out);
 
+// Standalone Vulkan capability probe for device diagnostics and preflight
+// compatibility checks. Does not modify global volk pointers or any active
+// VulkanSession.
+struct VulkanDiagnostics {
+    bool vulkanAvailable = false;
+    bool supportsZeroFG = false;
+    std::string gpuName;
+    uint32_t vendorId = 0;
+    uint32_t deviceId = 0;
+    uint32_t driverVersion = 0;
+    uint32_t loaderApiVersion = 0;
+    uint32_t deviceApiVersion = 0;
+    uint32_t effectiveApiVersion = 0;
+    bool hasComputeQueue = false;
+    bool hasAhb = false;
+    bool hasQueueFamilyForeign = false;
+    bool hasSwapchain = false;
+    bool hasDisplayTiming = false;
+    bool hasSync2 = false;
+    bool hasExtendedStorageFormats = false;
+    bool hasFp16 = false;
+    bool hasInt8 = false;
+    bool has16BitStorage = false;
+    bool hasSubgroupSizeControl = false;
+    bool hasComputeFullSubgroups = false;
+    uint32_t subgroupSize = 0;
+    bool hasFilterCubic = false;
+    bool hasGlobalPriority = false;
+    std::string failureReason;
+    std::string formattedReport;
+};
+
+VulkanDiagnostics probe_vulkan_diagnostics();
+
 // Tears down everything in the session. Safe to call on a partially-initialized
 // session (it will skip null handles).
 void destroy_session(VulkanSession &s);

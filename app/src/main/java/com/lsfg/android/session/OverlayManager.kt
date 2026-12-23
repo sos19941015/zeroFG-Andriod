@@ -59,7 +59,7 @@ class OverlayManager(private val ctx: Context) {
         val prefs = LsfgPreferences(ctx).load()
         val a11y = LsfgAccessibilityService.instance
         if (prefs.trustedOverlay && a11y == null) {
-            Log.w(TAG, "Trusted overlay requested, but the accessibility service is not connected")
+            LsfgLog.w(TAG, "Trusted overlay requested, but the accessibility service is not connected")
             return false
         }
         val useTrusted = prefs.trustedOverlay && a11y != null
@@ -75,7 +75,7 @@ class OverlayManager(private val ctx: Context) {
         syncDisplayPacing()
         overlayWidth = screenW
         overlayHeight = screenH
-        Log.i(TAG, "Showing overlay at ${screenW}x${screenH} targetRefresh=${requestedRefreshRateHz}Hz")
+        LsfgLog.i(TAG, "Showing overlay at ${screenW}x${screenH} targetRefresh=${requestedRefreshRateHz}Hz")
 
         val layoutType = when {
             useTrusted -> WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
@@ -84,7 +84,6 @@ class OverlayManager(private val ctx: Context) {
             else -> @Suppress("DEPRECATION")
             WindowManager.LayoutParams.TYPE_SYSTEM_ALERT
         }
-        Log.i(TAG, "Overlay host=${if (useTrusted) "a11y/TRUSTED" else "app/UNTRUSTED"}")
 
         // Android 12+ also checks the opacity of non-touchable application overlays.
         val overlayOpacity = if (!useTrusted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -93,6 +92,10 @@ class OverlayManager(private val ctx: Context) {
         } else {
             1.0f
         }
+        LsfgLog.i(
+            TAG,
+            "Overlay host=${if (useTrusted) "a11y/TRUSTED" else "app/UNTRUSTED"} alpha=$overlayOpacity layoutType=$layoutType",
+        )
         val flags = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -147,7 +150,7 @@ class OverlayManager(private val ctx: Context) {
                 requestMaxRefreshRate(s)
                 val w = sv.width.takeIf { it > 0 } ?: overlayWidth
                 val h = sv.height.takeIf { it > 0 } ?: overlayHeight
-                Log.i(TAG, "SurfaceView created ${w}x${h} valid=${s.isValid}")
+                LsfgLog.i(TAG, "SurfaceView created ${w}x${h} valid=${s.isValid}")
                 if (s.isValid && w > 0 && h > 0) {
                     surfaceReadyListener?.invoke(s, w, h)
                 }
@@ -162,14 +165,14 @@ class OverlayManager(private val ctx: Context) {
                 val h = height.takeIf { it > 0 } ?: overlayHeight
                 overlayWidth = w
                 overlayHeight = h
-                Log.i(TAG, "SurfaceView changed ${w}x${h} valid=${s.isValid}")
+                LsfgLog.i(TAG, "SurfaceView changed ${w}x${h} valid=${s.isValid}")
                 if (s.isValid && w > 0 && h > 0) {
                     surfaceReadyListener?.invoke(s, w, h)
                 }
             }
 
             override fun surfaceDestroyed(holder: SurfaceHolder) {
-                Log.i(TAG, "SurfaceView destroyed")
+                LsfgLog.i(TAG, "SurfaceView destroyed")
                 surfaceLostListener?.invoke()
             }
         })

@@ -446,43 +446,23 @@ class LsfgForegroundService : Service() {
                         // on its own thread; we resume normal service handling.
                         maybeStartBenchmark()
                     }
-                    rc > 0 -> {
-                        LsfgLog.w(TAG, "initContext rc=$rc — framegen disabled, staying in mirror mode")
-                        lsfgContextActive = true
-                        if (isPrivilegedCapture) {
-                            activeRenderW = 0
-                            activeRenderH = 0
-                            pendingPrivilegedVideoStart = ShizukuVideoStart(w, h, cfg)
-                            val label = if (captureSource == CaptureSource.ROOT) "Root" else "Shizuku"
-                            ov.updateStatus("LSFG: $label mirror ${w}×${h} (GPU lacks required Vulkan ext)")
-                        } else if (cap != null) {
-                            cap.setSurface(surface, w, h)
-                            activeRenderW = 0
-                            activeRenderH = 0
-                            // Retarget the bootstrap ImageReader capture to mirror
-                            // mode because framegen is unavailable.
-                            ov.updateStatus("LSFG: mirror ${w}×${h} (GPU lacks required Vulkan ext)")
-                        } else {
-                            activeRenderW = 0
-                            activeRenderH = 0
-                            ov.updateStatus("LSFG: frame-gen unavailable (init rc=$rc)")
-                        }
-                    }
                     else -> {
-                        LsfgLog.w(TAG, "initContext failed rc=$rc — staying in mirror mode")
+                        LsfgLog.e(
+                            TAG,
+                            "ZeroFG init failed rc=$rc (GPU unsupported or Vulkan error) — stopping overlay to prevent unresponsive screen",
+                        )
                         activeRenderW = 0
                         activeRenderH = 0
-                        if (isPrivilegedCapture && rc > 0) {
-                            pendingPrivilegedVideoStart = ShizukuVideoStart(w, h, cfg)
-                            val label = if (captureSource == CaptureSource.ROOT) "Root" else "Shizuku"
-                            ov.updateStatus("LSFG: $label mirror active ${w}×${h} (init rc=$rc)")
-                        } else if (cap != null) {
-                            cap.setLsfgNativeInputEnabled(false)
-                            cap.setSurface(surface, w, h)
-                            ov.updateStatus("LSFG: mirror active ${w}×${h} (init rc=$rc)")
-                        } else {
-                            ov.updateStatus("LSFG: init failed (rc=$rc)")
+                        lsfgContextActive = false
+                        mainHandler.post {
+                            android.widget.Toast.makeText(
+                                this,
+                                R.string.vulkan_unsupported_toast,
+                                android.widget.Toast.LENGTH_LONG,
+                            ).show()
+                            stopSelf()
                         }
+                        return@onSurfaceReady
                     }
                 }
                 // Launch the target only after the first valid Surface exists so the
@@ -745,7 +725,7 @@ class LsfgForegroundService : Service() {
                         queueDepth = pacing.queueDepth,
                     )
                 }.getOrElse { -1 }
-                if (rc == 0 || rc > 0) {
+                if (rc == 0) {
                     lsfgContextActive = true
                     // CRITICAL: destroyContext() above released the native ANativeWindow
                     // handle, so initContext() came up with no output surface attached.
@@ -758,39 +738,32 @@ class LsfgForegroundService : Service() {
                     } else {
                         LsfgLog.w(TAG, "reinit: no cached surface to re-attach")
                     }
-                    if (rc == 0) {
-                        activeRenderW = targetW
-                        activeRenderH = targetH
-                        cap?.setLsfgMode(targetW, targetH)
-                        cap?.setLsfgNativeInputEnabled(true)
-                        val reinitTarget = targetPkgPending ?: LsfgPreferences(this).load().targetPackage
-                        startShizukuVideo(shizukuCapture, reinitTarget, targetW, targetH, cfg)
-                        startRootVideo(rootCapture, reinitTarget, targetW, targetH, cfg)
-                        mainHandler.post {
-                            ov.updateStatus("ZeroFG: ReallyZero 2×")
-                        }
-                    } else {
-                        LsfgLog.w(TAG, "reinit rc=$rc — framegen disabled, staying in mirror mode")
-                        activeRenderW = 0
-                        activeRenderH = 0
-                        if (surface != null) cap?.setSurface(surface, targetW, targetH)
-                        val reinitTarget = targetPkgPending ?: LsfgPreferences(this).load().targetPackage
-                        startShizukuVideo(shizukuCapture, reinitTarget, targetW, targetH, cfg)
-                        startRootVideo(rootCapture, reinitTarget, targetW, targetH, cfg)
-                        mainHandler.post {
-                            if ((shizukuCapture != null || rootCapture != null) && cap != null) {
-                                ov.updateStatus("LSFG: privileged capture unavailable for mirror fallback (frame-gen unavailable)")
-                            } else if (cap != null) {
-                                ov.updateStatus("LSFG: mirror ${width}×${height} (GPU lacks required Vulkan ext)")
-                            } else {
-                                ov.updateStatus("LSFG: frame-gen unavailable (init rc=$rc)")
-                            }
-                        }
+                    activeRenderW = targetW
+                    activeRenderH = targetH
+                    cap?.setLsfgMode(targetW, targetH)
+                    cap?.setLsfgNativeInputEnabled(true)
+                    val reinitTarget = targetPkgPending ?: LsfgPreferences(this).load().targetPackage
+                    startShizukuVideo(shizukuCapture, reinitTarget, targetW, targetH, cfg)
+                    startRootVideo(rootCapture, reinitTarget, targetW, targetH, cfg)
+                    mainHandler.post {
+                        ov.updateStatus("ZeroFG: ReallyZero 2×")
                     }
                 } else {
-                    LsfgLog.w(TAG, "reinit failed rc=$rc")
+                    LsfgLog.e(
+                        TAG,
+                        "ZeroFG init failed rc=$rc (GPU unsupported or Vulkan error) — stopping overlay to prevent unresponsive screen",
+                    )
                     activeRenderW = 0
                     activeRenderH = 0
+                    lsfgContextActive = false
+                    mainHandler.post {
+                        android.widget.Toast.makeText(
+                            this,
+                            R.string.vulkan_unsupported_toast,
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                        stopSelf()
+                    }
                 }
             } while (reinitRequested)
             } finally {

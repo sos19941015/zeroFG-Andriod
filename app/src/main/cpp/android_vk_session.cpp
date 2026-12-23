@@ -5,6 +5,7 @@
 #include <android/log.h>
 
 #include <cstring>
+#include <cstdio>
 #include <algorithm>
 #include <vector>
 
@@ -703,6 +704,284 @@ void destroy_session(VulkanSession &s) {
     s.presentFences.fill(VK_NULL_HANDLE);
     s.presentFenceArmed.fill(false);
     s.fn = {};
+}
+
+namespace {
+
+std::string format_vk_version(uint32_t v) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%u.%u.%u",
+                  VK_VERSION_MAJOR(v), VK_VERSION_MINOR(v), VK_VERSION_PATCH(v));
+    return std::string(buf);
+}
+
+std::string build_diag_report(const VulkanDiagnostics &d) {
+    std::string out;
+    out.reserve(768);
+    char hexBuf[96];
+    out += "supported=";
+    out += d.supportsZeroFG ? "1\n" : "0\n";
+    out += "gpu=";
+    out += d.gpuName.empty() ? "unknown" : d.gpuName;
+    out += "\n";
+    std::snprintf(hexBuf, sizeof(hexBuf), "vendor=0x%x device=0x%x driver=0x%x\n",
+                  d.vendorId, d.deviceId, d.driverVersion);
+    out += hexBuf;
+    out += "api_loader=" + format_vk_version(d.loaderApiVersion) + "\n";
+    out += "api_device=" + format_vk_version(d.deviceApiVersion) + "\n";
+    out += "api_effective=" + format_vk_version(d.effectiveApiVersion) + "\n";
+    out += std::string("req_vulkan13=") + (d.effectiveApiVersion >= VK_API_VERSION_1_3 ? "PASS\n" : "FAIL\n");
+    out += std::string("req_sync2=") + (d.hasSync2 ? "PASS\n" : "FAIL\n");
+    out += std::string("req_ext_storage_fmt=") + (d.hasExtendedStorageFormats ? "PASS\n" : "FAIL\n");
+    out += std::string("req_ahb=") + (d.hasAhb ? "PASS\n" : "FAIL\n");
+    out += std::string("req_foreign_queue=") + (d.hasQueueFamilyForeign ? "PASS\n" : "FAIL\n");
+    out += std::string("req_compute_queue=") + (d.hasComputeQueue ? "PASS\n" : "FAIL\n");
+    out += std::string("opt_swapchain=") + (d.hasSwapchain ? "YES\n" : "NO\n");
+    out += std::string("opt_display_timing=") + (d.hasDisplayTiming ? "YES\n" : "NO\n");
+    out += std::string("opt_fp16=") + (d.hasFp16 ? "YES\n" : "NO\n");
+    out += std::string("opt_int8=") + (d.hasInt8 ? "YES\n" : "NO\n");
+    out += "opt_subgroup_size=" + std::to_string(d.subgroupSize) + "\n";
+    out += std::string("opt_filter_cubic=") + (d.hasFilterCubic ? "YES\n" : "NO\n");
+    out += std::string("opt_global_priority=") + (d.hasGlobalPriority ? "YES\n" : "NO\n");
+    out += "failure_reason=";
+    out += d.failureReason.empty() ? "none" : d.failureReason;
+    return out;
+}
+
+void append_reason(std::string &reasons, const std::string &item) {
+    if (!reasons.empty()) reasons += "; ";
+    reasons += item;
+}
+
+} // namespace
+
+VulkanDiagnostics probe_vulkan_diagnostics() {
+    VulkanDiagnostics d{};
+
+    if (volkInitialize() != VK_SUCCESS) {
+        d.failureReason = "Vulkan loader unavailable (volkInitialize failed)";
+        d.formattedReport = build_diag_report(d);
+        return d;
+    }
+    d.vulkanAvailable = true;
+
+    uint32_t loaderVersion = VK_API_VERSION_1_0;
+    if (vkEnumerateInstanceVersion != nullptr) {
+        vkEnumerateInstanceVersion(&loaderVersion);
+    }
+    d.loaderApiVersion = loaderVersion;
+
+    bool hasSurfaceExts = false;
+    if (vkEnumerateInstanceExtensionProperties != nullptr) {
+        uint32_t instExtCount = 0;
+        if (vkEnumerateInstanceExtensionProperties(nullptr, &instExtCount, nullptr) == VK_SUCCESS &&
+            instExtCount > 0) {
+            std::vector<VkExtensionProperties> instExts(instExtCount);
+            if (vkEnumerateInstanceExtensionProperties(nullptr, &instExtCount, instExts.data()) == VK_SUCCESS) {
+                hasSurfaceExts = has_instance_extension(instExts, VK_KHR_SURFACE_EXTENSION_NAME) &&
+                                 has_instance_extension(instExts, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME);
+            }
+        }
+    }
+
+    const VkApplicationInfo appInfo{
+        .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+        .pApplicationName = "zerofg-probe",
+        .applicationVersion = VK_MAKE_VERSION(0, 1, 0),
+        .pEngineName = "zerofg",
+        .engineVersion = VK_MAKE_VERSION(1, 3, 0),
+        .apiVersion = std::min(loaderVersion, VK_API_VERSION_1_3),
+    };
+    const VkInstanceCreateInfo instInfo{
+        .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+        .pApplicationInfo = &appInfo,
+        .enabledExtensionCount = 0,
+        .ppEnabledExtensionNames = nullptr,
+    };
+
+    VkInstance inst = VK_NULL_HANDLE;
+    if (vkCreateInstance == nullptr || vkCreateInstance(&instInfo, nullptr, &inst) != VK_SUCCESS ||
+        inst == VK_NULL_HANDLE) {
+        d.failureReason = "vkCreateInstance failed";
+        d.formattedReport = build_diag_report(d);
+        return d;
+    }
+
+    // IMPORTANT: resolve instance entry points locally instead of calling
+    // volkLoadInstance(inst), so we never clobber volk globals used by any
+    // active render session.
+    const auto pfnDestroyInstance = reinterpret_cast<PFN_vkDestroyInstance>(
+        vkGetInstanceProcAddr(inst, "vkDestroyInstance"));
+    const auto pfnEnumeratePhysicalDevices = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(
+        vkGetInstanceProcAddr(inst, "vkEnumeratePhysicalDevices"));
+    const auto pfnGetPhysicalDeviceProperties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(
+        vkGetInstanceProcAddr(inst, "vkGetPhysicalDeviceProperties"));
+    const auto pfnGetPhysicalDeviceProperties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+        vkGetInstanceProcAddr(inst, "vkGetPhysicalDeviceProperties2"));
+    const auto pfnGetPhysicalDeviceFeatures2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(
+        vkGetInstanceProcAddr(inst, "vkGetPhysicalDeviceFeatures2"));
+    const auto pfnEnumerateDeviceExtensionProperties = reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(
+        vkGetInstanceProcAddr(inst, "vkEnumerateDeviceExtensionProperties"));
+    const auto pfnGetPhysicalDeviceQueueFamilyProperties = reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(
+        vkGetInstanceProcAddr(inst, "vkGetPhysicalDeviceQueueFamilyProperties"));
+
+    auto cleanup = [&]() {
+        if (pfnDestroyInstance != nullptr && inst != VK_NULL_HANDLE) {
+            pfnDestroyInstance(inst, nullptr);
+            inst = VK_NULL_HANDLE;
+        }
+    };
+
+    if (!pfnEnumeratePhysicalDevices || !pfnGetPhysicalDeviceProperties ||
+        !pfnEnumerateDeviceExtensionProperties || !pfnGetPhysicalDeviceQueueFamilyProperties) {
+        d.failureReason = "Required Vulkan instance functions unavailable";
+        cleanup();
+        d.formattedReport = build_diag_report(d);
+        return d;
+    }
+
+    uint32_t devCount = 0;
+    pfnEnumeratePhysicalDevices(inst, &devCount, nullptr);
+    if (devCount == 0) {
+        d.failureReason = "No Vulkan physical devices found";
+        cleanup();
+        d.formattedReport = build_diag_report(d);
+        return d;
+    }
+    std::vector<VkPhysicalDevice> devs(devCount);
+    pfnEnumeratePhysicalDevices(inst, &devCount, devs.data());
+
+    // Prefer a device that meets API >= 1.1 and exposes required AHB/foreign
+    // extensions; otherwise fall back to devs[0] so incompatible GPUs still
+    // get inspected and reported in full.
+    VkPhysicalDevice chosen = devs[0];
+    for (VkPhysicalDevice candidate : devs) {
+        VkPhysicalDeviceProperties cProps{};
+        pfnGetPhysicalDeviceProperties(candidate, &cProps);
+        if (cProps.apiVersion < VK_API_VERSION_1_1) continue;
+        uint32_t extCount = 0;
+        pfnEnumerateDeviceExtensionProperties(candidate, nullptr, &extCount, nullptr);
+        std::vector<VkExtensionProperties> exts(extCount);
+        if (extCount > 0) {
+            pfnEnumerateDeviceExtensionProperties(candidate, nullptr, &extCount, exts.data());
+        }
+        bool ok = true;
+        for (const char *req : kRequiredDeviceExt) {
+            if (!has_extension(exts, req)) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok) {
+            chosen = candidate;
+            break;
+        }
+    }
+
+    VkPhysicalDeviceProperties props{};
+    pfnGetPhysicalDeviceProperties(chosen, &props);
+    d.gpuName = props.deviceName;
+    d.vendorId = props.vendorID;
+    d.deviceId = props.deviceID;
+    d.driverVersion = props.driverVersion;
+    d.deviceApiVersion = props.apiVersion;
+    d.effectiveApiVersion = std::min({loaderVersion, props.apiVersion, VK_API_VERSION_1_3});
+
+    uint32_t qCount = 0;
+    pfnGetPhysicalDeviceQueueFamilyProperties(chosen, &qCount, nullptr);
+    std::vector<VkQueueFamilyProperties> queues(qCount);
+    if (qCount > 0) {
+        pfnGetPhysicalDeviceQueueFamilyProperties(chosen, &qCount, queues.data());
+        for (const auto &q : queues) {
+            if (q.queueFlags & VK_QUEUE_COMPUTE_BIT) {
+                d.hasComputeQueue = true;
+                break;
+            }
+        }
+    }
+
+    uint32_t extCount = 0;
+    pfnEnumerateDeviceExtensionProperties(chosen, nullptr, &extCount, nullptr);
+    std::vector<VkExtensionProperties> avail(extCount);
+    if (extCount > 0) {
+        pfnEnumerateDeviceExtensionProperties(chosen, nullptr, &extCount, avail.data());
+    }
+
+    d.hasAhb = has_extension(avail, VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME);
+    d.hasQueueFamilyForeign = has_extension(avail, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME);
+    const bool hasSwapchainDevExt = has_extension(avail, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    d.hasSwapchain = hasSurfaceExts && hasSwapchainDevExt;
+    d.hasDisplayTiming = d.hasSwapchain && has_extension(avail, VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
+    d.hasFilterCubic = has_extension(avail, VK_EXT_FILTER_CUBIC_EXTENSION_NAME) ||
+                       has_extension(avail, VK_IMG_FILTER_CUBIC_EXTENSION_NAME);
+    d.hasGlobalPriority = has_extension(avail, VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME) ||
+                          has_extension(avail, VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME);
+
+    VkPhysicalDeviceVulkan11Features f11{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
+    };
+    VkPhysicalDeviceVulkan12Features f12{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+    };
+    VkPhysicalDeviceVulkan13Features f13{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+    };
+    VkPhysicalDeviceFeatures2 supported{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+    };
+    if (d.effectiveApiVersion >= VK_API_VERSION_1_3) {
+        supported.pNext = &f11;
+        f11.pNext = &f12;
+        f12.pNext = &f13;
+    } else if (d.effectiveApiVersion >= VK_API_VERSION_1_2) {
+        supported.pNext = &f11;
+        f11.pNext = &f12;
+    }
+    if (pfnGetPhysicalDeviceFeatures2 != nullptr) {
+        pfnGetPhysicalDeviceFeatures2(chosen, &supported);
+        d.hasExtendedStorageFormats = supported.features.shaderStorageImageExtendedFormats == VK_TRUE;
+        d.has16BitStorage = f11.storageBuffer16BitAccess == VK_TRUE;
+        d.hasFp16 = f12.shaderFloat16 == VK_TRUE;
+        d.hasInt8 = f12.shaderInt8 == VK_TRUE;
+        d.hasSubgroupSizeControl = f13.subgroupSizeControl == VK_TRUE;
+        d.hasComputeFullSubgroups = f13.computeFullSubgroups == VK_TRUE;
+        d.hasSync2 = f13.synchronization2 == VK_TRUE;
+    }
+
+    if (pfnGetPhysicalDeviceProperties2 != nullptr) {
+        VkPhysicalDeviceSubgroupProperties subgroupProps{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES,
+        };
+        VkPhysicalDeviceProperties2 props2{
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+            .pNext = &subgroupProps,
+        };
+        pfnGetPhysicalDeviceProperties2(chosen, &props2);
+        d.subgroupSize = subgroupProps.subgroupSize;
+    }
+
+    d.supportsZeroFG = d.effectiveApiVersion >= VK_API_VERSION_1_3 &&
+                       d.hasSync2 &&
+                       d.hasExtendedStorageFormats &&
+                       d.hasAhb &&
+                       d.hasQueueFamilyForeign &&
+                       d.hasComputeQueue;
+
+    if (!d.supportsZeroFG) {
+        if (d.effectiveApiVersion < VK_API_VERSION_1_3) {
+            append_reason(d.failureReason,
+                "Vulkan API " + format_vk_version(d.effectiveApiVersion) + " < 1.3");
+        }
+        if (!d.hasSync2) append_reason(d.failureReason, "missing synchronization2");
+        if (!d.hasExtendedStorageFormats) append_reason(d.failureReason, "missing shaderStorageImageExtendedFormats");
+        if (!d.hasAhb) append_reason(d.failureReason, "missing AHB external memory");
+        if (!d.hasQueueFamilyForeign) append_reason(d.failureReason, "missing queue_family_foreign");
+        if (!d.hasComputeQueue) append_reason(d.failureReason, "no compute queue");
+    }
+
+    cleanup();
+    d.formattedReport = build_diag_report(d);
+    return d;
 }
 
 } // namespace lsfg_android

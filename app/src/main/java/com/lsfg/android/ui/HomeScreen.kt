@@ -28,9 +28,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Accessibility
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +63,7 @@ import com.lsfg.android.SHOW_IMAGE_QUALITY
 import com.lsfg.android.prefs.CaptureSource
 import com.lsfg.android.prefs.LsfgPreferences
 import com.lsfg.android.session.CrashReporter
+import com.lsfg.android.session.DiagnosticsExporter
 import com.lsfg.android.session.LsfgAccessibilityService
 import com.lsfg.android.session.LsfgForegroundService
 import com.lsfg.android.session.PermissionsHelper
@@ -74,6 +78,8 @@ import com.lsfg.android.ui.components.StepCard
 import com.lsfg.android.ui.theme.LsfgPrimary
 import com.lsfg.android.ui.theme.LsfgStatusGood
 import com.lsfg.android.ui.theme.LsfgStatusWarn
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 
 @Composable
@@ -90,11 +96,14 @@ fun HomeScreen(nav: NavHostController) {
     var showCrashDetail by remember { mutableStateOf(false) }
     var shizukuPermissionRetry by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showTutorialPrompt by remember { mutableStateOf(false) }
+    var vulkanCheck by remember { mutableStateOf<DiagnosticsExporter.VulkanCheckResult?>(null) }
+    var showUnsupportedDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         if (!prefs.isTutorialPromptShown()) {
             showTutorialPrompt = true
         }
+        vulkanCheck = withContext(Dispatchers.IO) { DiagnosticsExporter.probeVulkan() }
         if (CrashReporter.hasPendingCrash(ctx)) {
             crashPreview = CrashReporter.readCrashSummary(ctx)
             // Move the crash file aside immediately so the dialog never
@@ -152,6 +161,46 @@ fun HomeScreen(nav: NavHostController) {
                         CrashReporter.clearPendingCrash(ctx)
                         showCrashDialog = false
                     }) { Text(stringResource(R.string.crash_dialog_dismiss)) }
+                }
+            },
+        )
+    }
+
+    if (showUnsupportedDialog) {
+        val vk = vulkanCheck ?: DiagnosticsExporter.probeVulkan()
+        AlertDialog(
+            onDismissRequest = { showUnsupportedDialog = false },
+            icon = {
+                IconBadge(
+                    icon = Icons.Filled.Warning,
+                    tint = MaterialTheme.colorScheme.error,
+                    size = 44.dp,
+                )
+            },
+            title = { Text(stringResource(R.string.vulkan_unsupported_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.vulkan_unsupported_body,
+                        vk.gpuName,
+                        vk.effectiveApi,
+                        vk.failureReason.ifBlank { "unknown" },
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showUnsupportedDialog = false
+                    val intent = DiagnosticsExporter.buildShareIntent(ctx)
+                    ctx.startActivity(
+                        Intent.createChooser(intent, ctx.getString(R.string.diag_export_file))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }) { Text(stringResource(R.string.diag_export_file)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnsupportedDialog = false }) {
+                    Text(stringResource(R.string.diag_close))
                 }
             },
         )
@@ -274,15 +323,11 @@ fun HomeScreen(nav: NavHostController) {
                 icon = Icons.Filled.BugReport,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 onClick = {
-                    val intent = CrashReporter.buildShareIntent(ctx)
-                    if (intent == null) {
-                        Toast.makeText(ctx, R.string.crash_export_none, Toast.LENGTH_SHORT).show()
-                    } else {
-                        ctx.startActivity(
-                            Intent.createChooser(intent, "Export diagnostic log")
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    }
+                    val intent = DiagnosticsExporter.buildShareIntent(ctx)
+                    ctx.startActivity(
+                        Intent.createChooser(intent, ctx.getString(R.string.diag_export_file))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
                 },
             )
         }
@@ -294,6 +339,11 @@ fun HomeScreen(nav: NavHostController) {
                 enabled = canStart,
                 onStart = {
                     lastError = null
+                    val vk = vulkanCheck ?: DiagnosticsExporter.probeVulkan().also { vulkanCheck = it }
+                    if (!vk.supported) {
+                        showUnsupportedDialog = true
+                        return@SessionCTA
+                    }
                     if (prefs.load().trustedOverlay && LsfgAccessibilityService.instance == null) {
                         lastError = ctx.getString(R.string.trusted_overlay_not_connected)
                         Toast.makeText(ctx, lastError, Toast.LENGTH_LONG).show()
@@ -402,27 +452,38 @@ fun HomeScreen(nav: NavHostController) {
 
         }
 
-        // Limitation notice
-        LsfgCard {
-            Row(verticalAlignment = Alignment.Top) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .padding(top = 8.dp),
-                )
-                Column {
-                    Text(
-                        text = stringResource(R.string.limitation_title).uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = LsfgPrimary,
+        // Unsupported GPU warning banner (shown immediately after probe completes)
+        val unsupportedVk = vulkanCheck?.takeIf { !it.supported }
+        if (unsupportedVk != null) {
+            LsfgCard {
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Warning,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(20.dp),
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(R.string.limitation_body),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Column {
+                        Text(
+                            text = stringResource(R.string.vulkan_unsupported_banner_title).uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(
+                                R.string.vulkan_unsupported_body,
+                                unsupportedVk.gpuName,
+                                unsupportedVk.effectiveApi,
+                                unsupportedVk.failureReason.ifBlank { "unknown" },
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -597,14 +658,37 @@ fun HomeScreen(nav: NavHostController) {
             }
         }
 
-        // Footer actions
+        // Footer actions & diagnostics
+        val a11yConnected = LsfgAccessibilityService.instance != null
         LsfgCard {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = stringResource(R.string.section_more).uppercase(),
+                    text = stringResource(R.string.diag_section_title).uppercase(),
                     style = MaterialTheme.typography.labelSmall,
                     color = LsfgPrimary,
                 )
+                val vkResult = vulkanCheck
+                if (vkResult != null) {
+                    Text(
+                        text = if (vkResult.supported) {
+                            stringResource(R.string.diag_gpu_status_ok, vkResult.gpuName, vkResult.effectiveApi)
+                        } else {
+                            stringResource(R.string.diag_gpu_status_fail, vkResult.gpuName, vkResult.effectiveApi)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (vkResult.supported) LsfgStatusGood else MaterialTheme.colorScheme.error,
+                    )
+                }
+                Text(
+                    text = if (a11yConnected) {
+                        stringResource(R.string.diag_a11y_connected)
+                    } else {
+                        stringResource(R.string.diag_a11y_not_connected)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (a11yConnected) LsfgStatusGood else LsfgStatusWarn,
+                )
+                Spacer(Modifier.height(2.dp))
                 LsfgSecondaryButton(
                     text = stringResource(R.string.nav_tutorial),
                     onClick = { nav.navigate(Routes.TUTORIAL) },
@@ -612,21 +696,40 @@ fun HomeScreen(nav: NavHostController) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 LsfgSecondaryButton(
-                    text = stringResource(R.string.crash_export_log),
+                    text = stringResource(R.string.diag_export_file),
                     onClick = {
-                        val intent = CrashReporter.buildShareIntent(ctx)
-                        if (intent == null) {
-                            Toast.makeText(ctx, R.string.crash_export_none, Toast.LENGTH_SHORT).show()
-                        } else {
-                            ctx.startActivity(
-                                Intent.createChooser(intent, "Export diagnostic log")
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }
+                        val intent = DiagnosticsExporter.buildShareIntent(ctx)
+                        ctx.startActivity(
+                            Intent.createChooser(intent, ctx.getString(R.string.diag_export_file))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
                     },
                     leadingIcon = Icons.Filled.BugReport,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LsfgSecondaryButton(
+                        text = stringResource(R.string.diag_copy_clipboard),
+                        onClick = {
+                            DiagnosticsExporter.copySummaryToClipboard(ctx)
+                            Toast.makeText(ctx, R.string.diag_copied_toast, Toast.LENGTH_SHORT).show()
+                        },
+                        leadingIcon = Icons.Filled.ContentCopy,
+                        modifier = Modifier.weight(1f),
+                    )
+                    LsfgSecondaryButton(
+                        text = stringResource(R.string.diag_clear_logs),
+                        onClick = {
+                            DiagnosticsExporter.clearLogs(ctx)
+                            Toast.makeText(ctx, R.string.diag_cleared_toast, Toast.LENGTH_SHORT).show()
+                        },
+                        leadingIcon = Icons.Filled.DeleteOutline,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
 

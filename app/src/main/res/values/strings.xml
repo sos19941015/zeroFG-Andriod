@@ -277,7 +277,7 @@
     <string name="tut_12_title">3. Overlay &amp; display — Step 6</string>
     <string name="tut_12_desc">Choose between MediaProjection capture (default) and Shizuku / Root capture. If MediaProjection still captures the overlay itself on your device, switch to Shizuku as a fallback.</string>
     <string name="tut_13_title">4. Frame generation &amp; pacing — Step 1</string>
-    <string name="tut_13_desc">This section gathers every setting that controls ZeroFG 1.2 frame generation, multiplier (2×/3×/4×), Anime mode, and GPU SR.</string>
+    <string name="tut_13_desc">This section gathers every setting that controls ZeroFG 1.3 frame generation, multiplier (2×/3×/4×), Anime mode, and GPU SR.</string>
     <string name="tut_14_title">4. Frame generation &amp; pacing — Step 2</string>
     <string name="tut_14_desc">For games, choose 2×, 3×, or 4× (auto-capped by display Hz). For animation, enable Anime mode: 2× locks smooth 45/60 fps, while 3×/4× unlocks full 90/120 Hz.</string>
     <string name="tut_15_title">5. Starting the overlay — Step 1</string>
@@ -295,4 +295,21 @@
     <string name="tut_21_title">6. Overlay menu — Step 4</string>
     <string name="tut_22_title">6. Overlay menu — Step 5</string>
     <string name="tut_23_title">6. Overlay menu — Step 6</string>
+
+    <!-- Diagnostics & Vulkan compatibility -->
+    <string name="vulkan_unsupported_title">GPU not supported</string>
+    <string name="vulkan_unsupported_banner_title">Incompatible GPU detected</string>
+    <string name="vulkan_unsupported_body">ZeroFG 1.3 requires Vulkan 1.3, synchronization2, and extended storage image formats.\n\nGPU: %1$s\nVulkan API: %2$s\nReason: %3$s\n\nPlease export a diagnostic report if you want to share device details.</string>
+    <string name="vulkan_unsupported_toast">ZeroFG failed to start: GPU does not meet Vulkan 1.3 requirements. Overlay stopped.</string>
+    <string name="diag_section_title">Diagnostics &amp; More</string>
+    <string name="diag_gpu_status_ok">GPU: %1$s · Vulkan %2$s (PASS)</string>
+    <string name="diag_gpu_status_fail">GPU: %1$s · Vulkan %2$s (FAIL)</string>
+    <string name="diag_a11y_connected">Accessibility / Trusted Overlay: Connected</string>
+    <string name="diag_a11y_not_connected">Accessibility / Trusted Overlay: Not connected</string>
+    <string name="diag_export_file">Export diagnostic report (.txt)</string>
+    <string name="diag_copy_clipboard">Copy summary</string>
+    <string name="diag_copied_toast">Diagnostic summary copied</string>
+    <string name="diag_clear_logs">Clear logs</string>
+    <string name="diag_cleared_toast">Logs cleared</string>
+    <string name="diag_close">Close</string>
 </resources>

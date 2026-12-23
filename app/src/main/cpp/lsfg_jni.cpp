@@ -6,6 +6,7 @@
 // Phase 5: initContext / pushFrame / setOutputSurface / destroyContext wire
 // the LSFG_3_1 Vulkan pipeline through the AHB bridge.
 
+#include "android_vk_session.hpp"
 #include "crash_reporter.hpp"
 #include "lsfg_render_loop.hpp"
 #include "nnapi_npu.hpp"
@@ -118,6 +119,12 @@ Java_com_lsfg_android_session_NativeBridge_isFramegenFp16Supported(
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_lsfg_android_session_NativeBridge_getNpuSummary(JNIEnv *env, jobject /*thiz*/) {
     return env->NewStringUTF(lsfg_android::nnapi_npu_summary().c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_lsfg_android_session_NativeBridge_probeVulkanDiagnostics(JNIEnv *env, jobject /*thiz*/) {
+    const auto diag = lsfg_android::probe_vulkan_diagnostics();
+    return env->NewStringUTF(diag.formattedReport.c_str());
 }
 
 extern "C" JNIEXPORT void JNICALL

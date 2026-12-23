@@ -266,7 +266,13 @@ class SettingsDrawerOverlay(
         }
 
         runCatching { wm.addView(rootLayout, lp) }
-            .onFailure { Log.w(TAG, "addView failed", it) }
+            .onSuccess {
+                LsfgLog.i(
+                    TAG,
+                    "Drawer show host=${if (useTrusted) "a11y/TRUSTED" else "app/UNTRUSTED"} mode=$entryMode screen=${screenW}x${screenH} collapsed=${lp.width}x${lp.height} layoutType=$layoutType",
+                )
+            }
+            .onFailure { LsfgLog.w(TAG, "addView failed", it) }
     }
 
     fun hide() {
@@ -278,8 +284,9 @@ class SettingsDrawerOverlay(
         handlePulseAnimator = null
         if (wm != null) {
             runCatching { wm.removeView(r) }
-                .onFailure { Log.w(TAG, "removeView failed", it) }
+                .onFailure { LsfgLog.w(TAG, "removeView failed", it) }
         }
+        LsfgLog.i(TAG, "Drawer hide")
         root = null
         handleView = null
         iconButton = null
@@ -591,7 +598,8 @@ class SettingsDrawerOverlay(
             lp.y = 0
         }
         runCatching { wm.updateViewLayout(r, lp) }
-            .onFailure { Log.w(TAG, "expandWindow failed", it) }
+            .onSuccess { LsfgLog.i(TAG, "Drawer expandWindow -> MATCH_PARENT (${screenW}x${screenH})") }
+            .onFailure { LsfgLog.w(TAG, "expandWindow failed", it) }
     }
 
     private fun collapseWindowIfNeeded() {
@@ -613,7 +621,8 @@ class SettingsDrawerOverlay(
         scrim?.visibility = View.GONE
         panelContainer?.visibility = View.GONE
         runCatching { wm.updateViewLayout(r, lp) }
-            .onFailure { Log.w(TAG, "collapseWindowIfNeeded failed", it) }
+            .onSuccess { LsfgLog.i(TAG, "Drawer collapseWindow -> ${collapsedW}x${collapsedH} pos=(${lp.x},${lp.y})") }
+            .onFailure { LsfgLog.w(TAG, "collapseWindowIfNeeded failed", it) }
     }
 
     /**
@@ -695,8 +704,8 @@ class SettingsDrawerOverlay(
             }
         }
         runCatching { wm.updateViewLayout(r, lp) }
-            .onFailure { Log.w(TAG, "relayoutForCurrentDisplay updateViewLayout failed", it) }
-        Log.i(TAG, "Drawer relayout for ${newW}x${newH}")
+            .onFailure { LsfgLog.w(TAG, "relayoutForCurrentDisplay updateViewLayout failed", it) }
+        LsfgLog.i(TAG, "Drawer relayout for ${newW}x${newH} lp=${lp.width}x${lp.height} expanded=$expanded progress=$progress")
     }
 
     private fun startHandlePulse() {
